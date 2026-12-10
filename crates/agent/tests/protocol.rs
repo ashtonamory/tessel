@@ -70,6 +70,7 @@ async fn tools_list_has_every_m4_tool_with_object_schemas() {
             "get_document",
             "get_node",
             "find_nodes",
+            "get_layout",
             "get_selection",
             "get_tokens",
             "create_node",
@@ -242,6 +243,162 @@ async fn get_selection_and_get_tokens() {
 }
 
 // -- Write tools ------------------------------------------------------------
+
+/// The calls a small model made on its first design (CSS habits, guessed
+/// shapes) now build what it meant, and the one that cannot says what to
+/// write instead.
+#[tokio::test]
+async fn guessed_shapes_build_what_was_meant_or_say_the_right_form() {
+    let (agent, mut c) = start(FakeApp::new(fixture(), None), "pi").await;
+    let e = c
+        .err(
+            "create_node",
+            json!({ "parent_id": PAGE, "node": { "kind": "frame", "fill": "#f2ede4" } }),
+            "invalid_args",
+        )
+        .await;
+    assert!(
+        e["message"].as_str().unwrap().contains("use `fills`"),
+        "{e}"
+    );
+
+    let r = c
+        .ok(
+            "create_node",
+            json!({ "parent_id": PAGE, "node": {
+                "kind": "frame", "name": "Hero", "width": 1440,
+                "fills": [{ "color": "#f4efe6" }],
+                "strokes": [{ "type": "solid", "color": "#191713", "width": 1 }],
+                "layout": { "direction": "column", "gap": 26, "padding": [48, 64] },
+                "children": [
+                    { "kind": "text", "name": "Headline", "content": "Repairs,\nat your\ndoorstep.",
+                      "style": { "color": "#191713", "font_family": "'Playfair Display', Georgia, serif",
+                                 "font_size": 108, "font_weight": 500, "line_height": 0.96 } },
+                    { "kind": "frame", "name": "RightCol",
+                      "layout": { "direction": "column", "gap": 26 },
+                      "children": [
+                          { "kind": "rect", "name": "Rule", "width": 96, "height": 3, "fills": "#c2451d" },
+                          { "kind": "text", "name": "Lede", "width": 430,
+                            "content": "No tow trucks. No waiting rooms. A full workshop that drives out to your driveway." }
+                      ] }
+                ]
+            } }),
+        )
+        .await;
+    let ids = r["ids"].as_object().unwrap();
+    let doc = agent.app().doc();
+    let node = |path: &str| doc.node(&id(ids[path].as_str().unwrap())).unwrap().clone();
+    let NodeKind::Text(head) = node("Hero/Headline").kind else {
+        panic!("a text node")
+    };
+    assert_eq!(head.style.font_family, "Playfair Display");
+    assert_eq!(head.style.line_height, doc::LineHeight::Percent(96.0));
+    assert_eq!(
+        head.fills,
+        [doc::Paint::solid(doc::ColorRef::literal("#191713"))]
+    );
+    assert!(
+        head.style.extra.is_empty(),
+        "no stray keys: {:?}",
+        head.style.extra
+    );
+    let NodeKind::Text(lede) = node("Hero/RightCol/Lede").kind else {
+        panic!("a text node")
+    };
+    assert_eq!(lede.sizing, doc::TextSizing::AutoHeight);
+    let hero = node("Hero");
+    let NodeKind::Frame(f) = &hero.kind else {
+        panic!("a frame")
+    };
+    assert_eq!(f.shape.stroke_width, 1.0);
+    let l = f.layout.as_ref().unwrap();
+    assert_eq!((l.width, l.height), (doc::Sizing::Fixed, doc::Sizing::Hug));
+
+    // The column hugs its content instead of collapsing to 0 px.
+    let col = ids["Hero/RightCol"].as_str().unwrap();
+    let lay = c.ok("get_layout", json!({ "id": ids["Hero"] })).await;
+    assert_eq!(lay["problems"], json!([]), "{lay}");
+    let boxes = lay["layout"]["children"].as_array().unwrap();
+    assert_eq!(boxes[1]["id"], col);
+    assert_eq!(boxes[1]["width"], 430.0);
+    assert!(
+        boxes[1]["children"][1]["height"].as_f64().unwrap() > 30.0,
+        "the lede wraps"
+    );
+
+    // A patch gives only what changes; a number as a sizing mode is the size.
+    c.ok(
+        "update_node",
+        json!({ "id": col, "patch": { "layout": { "width": 300 } } }),
+    )
+    .await;
+    let doc = agent.app().doc();
+    let n = doc.node(&id(col)).unwrap();
+    let NodeKind::Frame(f) = &n.kind else {
+        panic!("a frame")
+    };
+    let l = f.layout.as_ref().unwrap();
+    assert_eq!(n.width, 300.0);
+    assert_eq!(
+        (l.direction, l.width),
+        (doc::Direction::Column, doc::Sizing::Fixed)
+    );
+    assert_eq!(l.gap, doc::SpaceRef::Px(26.0));
+    let e = c
+        .err(
+            "update_node",
+            json!({ "id": col, "patch": { "layout": { "width": { "fixed": 430 } } } }),
+            "invalid_patch",
+        )
+        .await;
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("\"fixed\", \"hug\" or \"fill\""),
+        "{e}"
+    );
+    assert_eq!(e["node_id"], col);
+}
+
+#[tokio::test]
+async fn get_layout_reports_what_cannot_be_seen() {
+    let (_agent, mut c) = start(FakeApp::new(fixture(), None), "pi").await;
+    let r = c
+        .ok(
+            "create_node",
+            json!({ "parent_id": PAGE, "node": {
+                "kind": "frame", "name": "Box", "x": 900, "width": 200, "height": 100,
+                "children": [
+                    { "kind": "rect", "name": "Wide", "x": 150, "width": 100, "height": 10 },
+                    { "kind": "rect", "name": "Flat", "width": 50 },
+                    { "kind": "rect", "name": "Hidden", "visible": false }
+                ]
+            } }),
+        )
+        .await;
+    let lay = c
+        .ok("get_layout", json!({ "id": r["id"], "depth": 0 }))
+        .await;
+    assert_eq!(lay["layout"]["children"], 3);
+    assert_eq!(
+        (&lay["layout"]["x"], &lay["layout"]["width"]),
+        (&json!(900.0), &json!(200.0))
+    );
+    let problems: Vec<(&str, &str)> = lay["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["name"].as_str().unwrap(), p["problem"].as_str().unwrap()))
+        .collect();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert_eq!(problems[0].0, "Wide");
+    assert!(problems[0].1.contains("50 px past the right") && problems[0].1.contains("cut off"));
+    assert_eq!(problems[1].0, "Flat");
+    assert!(problems[1].1.starts_with("is 0 px tall"));
+    c.err("get_layout", json!({ "id": "n_zzzzzzzzzz" }), "not_found")
+        .await;
+}
 
 #[tokio::test]
 async fn create_node_builds_a_subtree_in_one_undo_step() {

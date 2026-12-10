@@ -10,6 +10,7 @@ pub mod args;
 mod error;
 mod handle;
 mod json;
+mod normalize;
 pub mod prompt;
 mod server;
 pub mod tools;

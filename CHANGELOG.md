@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Agents that guess.** A small local model lost half its calls to shapes it
+  had to guess. `create_node`'s description now lists the props of every node
+  kind. Edits accept shorthand whose meaning is certain (`"#rrggbb"` for a
+  solid paint, `color` in a text `style`, a numeric `line_height`, one number
+  for `padding`, a number where a sizing mode goes), and refuse a wrong key
+  with the right one in the message; a key misplaced inside `style`, `layout`
+  or a paint used to be stored and never painted. A new auto-layout frame
+  given no size hugs its content instead of collapsing to 0 px, and new text
+  given a `width` wraps at it. `update_node` merges `layout`, `style`,
+  `layout_child` and `constraints` instead of resetting the keys a patch
+  leaves out. The new `get_layout` tool gives every box as numbers and lists
+  what is 0 px or sticks out of its parent, for models that cannot see a
+  screenshot.
 - **Motion.** Layers can have scroll reveals, parallax, hover effects and
   loops (inspector > Motion, or `motion` in an agent's patch). They are
   exported as CSS (HTML, Tailwind and React; no JavaScript, off for reduced

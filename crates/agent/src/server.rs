@@ -41,8 +41,9 @@ const DEBOUNCE_MAX: Duration = Duration::from_secs(1);
 const UNKNOWN_CLIENT: &str = "agent";
 
 const INSTRUCTIONS: &str = "Edits the design document open in the Tessel app. \
-Load the design_conventions prompt first. Call get_selection when the user refers to \
-\"this\" or \"the selected\" thing, and screenshot after edits to check your work.";
+Load the design_conventions prompt first; create_node's description lists the props of \
+every node kind. Call get_selection when the user refers to \"this\" or \"the selected\" \
+thing. After edits check your work: screenshot if you can see images, get_layout if not.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Change {

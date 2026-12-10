@@ -787,6 +787,20 @@ their client names; clicking it lists them with a "disconnect" action and an
   accepted where an override is allowed.
 - Node props in arguments and results use exactly the file-format JSON (§4),
   so what an agent reads from a file or `get_node` is what it can write back.
+- Arguments are normalised before they are parsed (`agent::normalize`).
+  Shorthand whose meaning is certain becomes file-format JSON: a `"#rrggbb"`
+  string or `{ color }` for a solid paint, `color` in a text `style` (the
+  text's `fills`), a numeric or `"120%"`/`"24px"` `line_height`, one or two
+  numbers for `padding`, a number for a `layout`/`layout_child` sizing mode
+  (the node's own size, mode `fixed`), a CSS font stack (its first family).
+  An unknown key inside `style`, `layout`, `layout_child`, a paint or a
+  shadow is an error naming the right key, not kept as the file format keeps
+  it. In `create_node`, an auto-layout frame given no `width`/`height` and
+  no sizing mode hugs on that axis, and text given a `width` and no `sizing`
+  is `auto_height`.
+- `update_node` and `update_nodes` merge a patch's `layout`, `style`,
+  `layout_child` and `constraints` objects into the node's own (inside them
+  `null` resets a key to its default); every other prop is replaced whole.
 - Every mutating tool runs as one transaction and returns the IDs it created
   or touched plus a `revision` number (monotonic, bumped per transaction).
   Mutating tools accept optional `if_revision`: if the document has moved on,
@@ -813,6 +827,7 @@ array creates a whole subtree in one call).
 | `get_document` | `{ page_id?: Id, depth?: int = 1 }` | `{ revision, title, path, pages: [{id, name, children: [NodeSummary]}], tokens, styles: [{id, name, kind}], components: [{id, name}] }`. With no `page_id`, every page with top-level frames only. |
 | `get_node` | `{ id: Id, depth?: int = 1, include_geometry?: bool = true }` | `{ node: NodeJson, geometry?: { x, y, width, height, rotation } /* absolute, page coords */, parent_id, index, path: [names] }`. Children below `depth` are summarised. |
 | `find_nodes` | `{ name?: string /* substring, case-insensitive */, kind?: Kind, within?: Id, text?: string, limit?: int = 50 }` | `{ results: [NodeSummary] }` |
+| `get_layout` | `{ id: Id, depth?: int = 2 }` | `{ revision, layout: Box, problems: [{ id, name, kind, problem }], more_problems?: int }` with `Box = { id, name, kind, x, y, width, height, children?: [Box] \| int }` in page coordinates after layout. `problems` covers the whole subtree: visible nodes 0 px wide or tall, and nodes past an edge of their parent frame. For agents that cannot see a screenshot. |
 | `get_selection` | `{}` | `{ page_id, ids: [Id], nodes: [NodeSummary], focused_frame_id?: Id }` — what the user has selected right now, plus the top-level frame it is in. |
 | `get_tokens` | `{}` | full `tokens` and `styles` objects |
 
