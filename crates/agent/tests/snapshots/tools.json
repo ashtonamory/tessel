@@ -956,9 +956,9 @@
   },
   {
     "annotations": {
-      "readOnlyHint": true
+      "readOnlyHint": false
     },
-    "description": "Export a node as HTML + CSS, Tailwind or React code. Returns the files (`path`, `language`, `content`; image files are base64 with `encoding: \"base64\"`). Nothing is written to disk.",
+    "description": "Export a node as HTML + CSS, Tailwind or React code. With `dir`, writes the files into that folder (index.html, styles.css, images) and returns their paths: use it to hand the user a page. Without `dir`, returns the files (`path`, `language`, `content`; image files are base64 with `encoding: \"base64\"`) and writes nothing.",
     "inputSchema": {
       "$defs": {
         "CodeFormatArg": {
@@ -1031,6 +1031,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "dir": {
+          "default": null,
+          "description": "Write the files into this folder (created if missing) and return\neach one's `path` and `bytes` instead of its content. Absolute, or\nrelative to the document's directory; inside the document's\ndirectory or `$HOME`, with no hidden folder below it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "format": {
           "$ref": "#/$defs/CodeFormatArg"
         },

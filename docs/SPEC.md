@@ -855,7 +855,7 @@ array creates a whole subtree in one call).
 | Tool | Arguments | Returns |
 | ---- | --------- | ------- |
 | `screenshot` | `{ id: Id, scale?: number = 1, max_size?: int = 1600 /* longest side, px */, background?: color }` | MCP `image` content (`image/png`, base64) plus text `{ width, height, scale }`. Renders exactly what the canvas shows for that node, without selection chrome. |
-| `export_code` | `{ id: Id, format: "html" \| "tailwind" \| "react", options?: { tokens?: "inline" \| "css_vars" = "css_vars", include_components?: bool = true, responsive?: bool = false } }` | `{ files: [{ path, language, content }] }` — e.g. `index.html` + `styles.css`, or `ButtonPrimary.tsx` + `Page.tsx` + `tailwind.theme.js`. |
+| `export_code` | `{ id: Id, format: "html" \| "tailwind" \| "react", dir?: string /* write the files there, under export_file's path rules, and return { path, language, bytes } each */, options?: { tokens?: "inline" \| "css_vars" = "css_vars", include_components?: bool = true, responsive?: bool = false } }` | `{ files: [{ path, language, content }] }` — e.g. `index.html` + `styles.css`, or `ButtonPrimary.tsx` + `Page.tsx` + `tailwind.theme.js`. |
 | `export_file` | `{ id: Id, format: "png" \| "svg", path: string, scale?: number = 1 }` | `{ path, bytes }` — writes to disk. Path must end in `.png`/`.svg` to match `format` (any case) and be inside the document's directory or `$HOME`, with no hidden folder or file (name starting with `.`) below it. A symlink at the file is never followed or replaced; an existing file is replaced only if it is a regular file, through a temp file and rename. |
 
 Not exposed as tools in v1: `undo`/`redo` (the user owns the undo stack; an

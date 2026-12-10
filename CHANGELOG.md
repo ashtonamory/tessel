@@ -14,7 +14,8 @@
   `layout_child` and `constraints` instead of resetting the keys a patch
   leaves out. The new `get_layout` tool gives every box as numbers and lists
   what is 0 px or sticks out of its parent, for models that cannot see a
-  screenshot.
+  screenshot. `export_code` takes a `dir` and writes the files there instead
+  of returning their contents.
 - **Motion.** Layers can have scroll reveals, parallax, hover effects and
   loops (inspector > Motion, or `motion` in an agent's patch). They are
   exported as CSS (HTML, Tailwind and React; no JavaScript, off for reduced

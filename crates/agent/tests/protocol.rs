@@ -362,6 +362,48 @@ async fn guessed_shapes_build_what_was_meant_or_say_the_right_form() {
 }
 
 #[tokio::test]
+async fn export_code_writes_a_page_into_a_folder() {
+    let dir = temp_dir("export-code-dir");
+    let (_agent, mut c) = start(
+        FakeApp::new(fixture(), Some(dir.join("doc.tessel.json"))),
+        "pi",
+    )
+    .await;
+    let r = c
+        .ok(
+            "export_code",
+            json!({ "id": SCREEN, "format": "html", "dir": "site" }),
+        )
+        .await;
+    let files = r["files"].as_array().unwrap();
+    let html = files
+        .iter()
+        .find(|f| f["path"].as_str().unwrap().ends_with("site/index.html"))
+        .expect("an index.html");
+    assert!(html.get("content").is_none(), "paths, not contents");
+    let on_disk = std::fs::read(html["path"].as_str().unwrap()).unwrap();
+    assert_eq!(on_disk.len() as u64, html["bytes"].as_u64().unwrap());
+    assert!(on_disk.starts_with(b"<!"));
+
+    // The same rules as export_file: nothing hidden, nothing outside.
+    let e = c
+        .err(
+            "export_code",
+            json!({ "id": SCREEN, "format": "html", "dir": ".git/hooks" }),
+            "invalid_args",
+        )
+        .await;
+    assert!(e["message"].as_str().unwrap().contains("hidden"), "{e}");
+    c.err(
+        "export_code",
+        json!({ "id": SCREEN, "format": "html", "dir": "/etc/tessel-test" }),
+        "invalid_args",
+    )
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn get_layout_reports_what_cannot_be_seen() {
     let (_agent, mut c) = start(FakeApp::new(fixture(), None), "pi").await;
     let r = c

@@ -191,9 +191,11 @@ fn defs() -> Vec<ToolDef> {
         def::<ExportCodeArgs>(
             "export_code",
             false,
-            "Export a node as HTML + CSS, Tailwind or React code. Returns the files \
-             (`path`, `language`, `content`; image files are base64 with \
-             `encoding: \"base64\"`). Nothing is written to disk.",
+            "Export a node as HTML + CSS, Tailwind or React code. With `dir`, writes \
+             the files into that folder (index.html, styles.css, images) and returns \
+             their paths: use it to hand the user a page. Without `dir`, returns the \
+             files (`path`, `language`, `content`; image files are base64 with \
+             `encoding: \"base64\"`) and writes nothing.",
         ),
         def::<ExportFileArgs>(
             "export_file",
@@ -265,7 +267,7 @@ pub fn list_for(documents: bool) -> Vec<Tool> {
             } else {
                 ToolAnnotations::new().read_only(!matches!(
                     d.name,
-                    "export_file" | "new_document" | "import_image"
+                    "export_code" | "export_file" | "new_document" | "import_image"
                 ))
             };
             Tool::new(d.name, d.description, (d.schema)()).with_annotations(annotations)
@@ -342,7 +344,7 @@ pub async fn call<H: AppHandle>(
         "apply_style" => run!(apply_style),
         "create_component" => run!(create_component),
         "create_instance" => run!(create_instance),
-        "export_code" => parse(args).and_then(|a| cx.export_code(a)),
+        "export_code" => run!(export_code),
         "set_selection" => run!(set_selection),
         "screenshot" => run!(screenshot),
         "export_file" => run!(export_file),
@@ -737,7 +739,7 @@ impl<H: AppHandle> Cx<'_, H> {
         ok(json!({ "revision": tx.revision, "id": id }))
     }
 
-    fn export_code(&self, a: ExportCodeArgs) -> Result<ToolOutput, ToolError> {
+    async fn export_code(&self, a: ExportCodeArgs) -> Result<ToolOutput, ToolError> {
         use export::{CodeFormat, CodeOptions, FileContent, ImageMode, TailwindVersion, TokenMode};
         let node = self.doc().node_or_master(&node_id(&a.id));
         let node = node.ok_or_else(|| ToolError::not_found(&a.id))?;
@@ -773,6 +775,36 @@ impl<H: AppHandle> Cx<'_, H> {
         };
         let files = export::export_code(self.doc(), &self.snap.geometry, &node.id, format, &opts)
             .map_err(|e| ToolError::internal(e.to_string()))?;
+        if let Some(dir) = &a.dir {
+            let mut dir = PathBuf::from(dir);
+            if dir.is_relative() {
+                let Some(base) = self.snap.path.as_deref().and_then(|p| p.parent()) else {
+                    return Err(ToolError::invalid_args(
+                        "a relative dir needs a saved document; give an absolute path",
+                    ));
+                };
+                dir = base.join(dir);
+            }
+            let mut meta = Vec::new();
+            let mut out = Vec::new();
+            for f in files {
+                let bytes = match f.content {
+                    FileContent::Text(t) => t.into_bytes(),
+                    FileContent::Binary(b) => b,
+                };
+                meta.push((f.language, bytes.len()));
+                out.push((dir.join(&f.path), bytes));
+            }
+            let written = self.app.write_code_files(out).await?;
+            let files: Vec<Value> = written
+                .iter()
+                .zip(meta)
+                .map(|(path, (language, bytes))| {
+                    json!({ "path": path, "language": language, "bytes": bytes })
+                })
+                .collect();
+            return ok(json!({ "revision": self.snap.revision, "files": files }));
+        }
         let files: Vec<Value> = files
             .into_iter()
             .map(|f| match f.content {

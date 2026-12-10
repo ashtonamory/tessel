@@ -302,6 +302,10 @@ and new text given a `width` wraps at it. `update_node` merges `layout`,
 gives only the keys that change. A wrong key or shape is refused with the
 right one in the message.
 
+`export_code` with `dir` writes the page's files into a folder (under the same
+rules as `export_file`) and returns their paths, so a slow model does not have
+to type a whole page back out to save it.
+
 `get_layout` is the check for a model that cannot see images: every box under
 a node as numbers, and a list of what came out 0 px wide or tall or sticks out
 of its parent frame.

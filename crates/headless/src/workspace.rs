@@ -719,6 +719,14 @@ impl AppHandle for Workspace {
         })
     }
 
+    async fn write_code_files(
+        &self,
+        files: Vec<(PathBuf, Vec<u8>)>,
+    ) -> Result<Vec<PathBuf>, ToolError> {
+        // Only the workspace, as for every other write.
+        agent::write_checked(files, std::slice::from_ref(&self.root))
+    }
+
     async fn export_file(&self, req: ExportRequest) -> Result<u64, ToolError> {
         // The tool allowed the document's folder or $HOME; here only the workspace.
         let path = self.inside(&req.path.to_string_lossy(), &[&self.root])?;

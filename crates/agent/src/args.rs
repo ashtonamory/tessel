@@ -437,6 +437,12 @@ pub struct ExportCodeOptions {
 pub struct ExportCodeArgs {
     pub id: Id,
     pub format: CodeFormatArg,
+    /// Write the files into this folder (created if missing) and return
+    /// each one's `path` and `bytes` instead of its content. Absolute, or
+    /// relative to the document's directory; inside the document's
+    /// directory or `$HOME`, with no hidden folder below it.
+    #[serde(default)]
+    pub dir: Option<String>,
     #[serde(default)]
     pub options: ExportCodeOptions,
 }
