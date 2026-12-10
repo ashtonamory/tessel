@@ -148,6 +148,9 @@ fn node(o: &mut Obj, at: &str) -> Result<(), String> {
 }
 
 fn props(o: &mut Obj, kind: &str, mode: Mode, at: &str) -> Result<(), String> {
+    if kind == "frame" {
+        lift_layout_keys(o, at)?;
+    }
     for key in o.keys() {
         if let Some(hint) = misplaced(key, kind) {
             return Err(format!("{at}: unknown key `{key}`; {hint}"));
@@ -171,6 +174,36 @@ fn props(o: &mut Obj, kind: &str, mode: Mode, at: &str) -> Result<(), String> {
     }
     if kind == "frame" {
         layout(o, mode, at)?;
+    }
+    Ok(())
+}
+
+/// Auto-layout keys written on the frame itself, as CSS puts them on the
+/// element, belong in its `layout`.
+fn lift_layout_keys(o: &mut Obj, at: &str) -> Result<(), String> {
+    for key in [
+        "direction",
+        "gap",
+        "cross_gap",
+        "padding",
+        "justify",
+        "wrap",
+        "align",
+    ] {
+        let Some(v) = o.remove(key) else {
+            continue;
+        };
+        let layout = o.entry("layout").or_insert_with(|| json!({}));
+        match layout {
+            Value::Object(l) if !l.contains_key(key) => {
+                l.insert(key.into(), v);
+            }
+            _ => {
+                return Err(format!(
+                "{at}: unknown key `{key}`; it goes inside `layout`, which this node already gives"
+            ))
+            }
+        }
     }
     Ok(())
 }
@@ -201,9 +234,11 @@ fn misplaced(key: &str, kind: &str) -> Option<String> {
         "font" => "use `style`: {\"font_family\":\"Inter\",\"font_size\":16}".into(),
         k if STYLE_KEYS.contains(&k) => format!("put `{k}` inside `style`"),
         "direction" | "gap" | "cross_gap" | "padding" | "justify" | "wrap" => {
-            format!("put `{key}` inside `layout`")
+            "that is an auto-layout key: only a frame has `layout`".into()
         }
-        "align" if kind == "frame" => "put `align` inside `layout`".into(),
+        "sizing" if !text => "`sizing` is for text; a frame sizes with `width`/`height` and \
+             `layout`: {\"width\":\"hug\"} or `layout_child`: {\"width\":\"fill\"}"
+            .into(),
         "align_items" | "justify_content" | "flex_direction" => {
             "auto-layout is `layout`: {\"direction\":\"row\",\"justify\":\"start\",\"align\":\"start\"}"
                 .into()
@@ -655,6 +690,20 @@ mod tests {
     }
 
     #[test]
+    fn layout_keys_on_a_frame_move_into_its_layout() {
+        let v = made(
+            json!({ "kind": "frame", "width": 300, "direction": "column", "gap": 12,
+                             "align": "center", "layout": { "padding": 8 } }),
+        );
+        assert_eq!(
+            v["layout"],
+            json!({ "padding": [8, 8, 8, 8], "direction": "column", "gap": 12,
+                    "align": "center", "height": "hug" })
+        );
+        assert!(v.get("gap").is_none());
+    }
+
+    #[test]
     fn line_heights() {
         let lh = |v: Value| {
             let mut v = v;
@@ -706,8 +755,16 @@ mod tests {
             ),
             (json!({ "kind": "text", "text": "Hi" }), "`content`"),
             (
-                json!({ "kind": "frame", "gap": 8 }),
-                "put `gap` inside `layout`",
+                json!({ "kind": "rect", "gap": 8 }),
+                "only a frame has `layout`",
+            ),
+            (
+                json!({ "kind": "frame", "sizing": "hug" }),
+                "`sizing` is for text",
+            ),
+            (
+                json!({ "kind": "frame", "gap": 8, "layout": { "gap": 4 } }),
+                "already gives",
             ),
             (
                 json!({ "kind": "frame", "layout": { "align_items": "center" } }),
