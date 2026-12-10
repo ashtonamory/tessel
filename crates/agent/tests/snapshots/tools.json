@@ -136,6 +136,35 @@
     "annotations": {
       "readOnlyHint": true
     },
+    "description": "Check a layout without looking at it: the computed box of a node and its descendants (`x`, `y` in page coordinates, `width`, `height`, after auto-layout and text measuring), and `problems`: nodes that came out 0 px wide or tall, or that stick out of their parent frame. Call it after edits when you cannot see screenshots.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "default": 2,
+          "description": "Levels of children whose boxes are listed; deeper levels are counted.\n`problems` always covers the whole subtree.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "A node, usually the frame you edited.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "GetLayoutArgs",
+      "type": "object"
+    },
+    "name": "get_layout"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true
+    },
     "description": "What the user has selected right now and the top-level frame it is in. Call this when the user says \"this\" or \"the selected …\".",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -163,7 +192,7 @@
       "destructiveHint": false,
       "readOnlyHint": false
     },
-    "description": "Create a node, or a whole subtree via nested `children`, in one undo step. Returns the root `id` and `ids`, mapping each created node's name path (\"Card/Title\") to its ID.",
+    "description": "Create a node, or a whole subtree via nested `children`, in one undo step. Returns the root `id` and `ids`, mapping each created node's name path (\"Card/Title\") to its ID.\n\nNode JSON (create_node `node`, update_node `patch`, get_node `node`)\n- Every kind: \"kind\", \"name\", \"x\", \"y\", \"width\", \"height\", \"rotation\", \"opacity\", \"visible\", \"layout_child\", \"motion\".\n- frame, rect, ellipse, vector: \"fills\": [paint], \"strokes\": [paint], \"stroke_width\", \"corner_radius\": 8 or [tl, tr, br, bl], \"shadows\": [{ \"x\", \"y\", \"blur\", \"spread\", \"color\" }].\n- paint: { \"type\": \"solid\", \"color\": \"#rrggbb\" } | { \"type\": \"linear_gradient\", \"start\": [0, 0], \"end\": [0, 1], \"stops\": [{ \"offset\": 0, \"color\": \"#rrggbb\" }] } | { \"type\": \"radial_gradient\", \"center\": [0.5, 0.5], \"radius\": [0.5, 0.5], \"stops\": […] } | { \"type\": \"image\", \"asset\", \"fit\" }. Alpha goes in the color: \"#rrggbbaa\".\n- frame: \"children\": [node], \"clip\", \"semantic\", and for auto-layout \"layout\": { \"direction\": \"row\" | \"column\", \"gap\", \"padding\": [top, right, bottom, left], \"justify\": \"start\" | \"center\" | \"end\" | \"space_between\", \"align\": \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\", \"wrap\", \"width\", \"height\" }. layout.width and layout.height are sizing modes, \"fixed\" | \"hug\" | \"fill\", never numbers: \"fixed\" uses the node's own \"width\"/\"height\".\n- text: \"content\", \"style\": { \"font_family\": \"Inter\" (one family), \"font_size\", \"font_weight\": 100..900, \"italic\", \"line_height\": \"auto\" | { \"px\": 24 } | { \"percent\": 120 }, \"letter_spacing\", \"text_transform\": \"none\" | \"upper\" | \"lower\" | \"title\", \"decoration\": \"none\" | \"underline\" | \"strike\" }, \"fills\": [paint] (the text color; \"style\" has no color), \"align\": \"left\" | \"center\" | \"right\" | \"justify\", \"sizing\": \"auto_width\" (one line, hugs) | \"auto_height\" (wraps at \"width\") | \"fixed\", \"semantic\".\n- image: \"asset\", \"fit\": \"fill\" | \"fit\" | \"crop\" | \"tile\", \"corner_radius\". vector: \"path\" (SVG path data) and the shape props.\n- \"layout_child\" (how a node sits in its auto-layout parent): { \"width\": \"fixed\" | \"hug\" | \"fill\", \"height\", \"position\": \"flow\" | \"absolute\", \"align_self\", \"min_width\", \"max_width\", \"min_height\", \"max_height\" }.\n- Example: { \"kind\": \"frame\", \"name\": \"Card\", \"width\": 320, \"fills\": [{ \"type\": \"solid\", \"color\": \"#ffffff\" }], \"corner_radius\": 12, \"layout\": { \"direction\": \"column\", \"gap\": 8, \"padding\": [24, 24, 24, 24], \"width\": \"fixed\", \"height\": \"hug\" }, \"children\": [{ \"kind\": \"text\", \"name\": \"Title\", \"content\": \"Oil change\", \"style\": { \"font_family\": \"Georgia\", \"font_size\": 28, \"font_weight\": 700 }, \"fills\": [{ \"type\": \"solid\", \"color\": \"#191713\" }], \"sizing\": \"auto_height\", \"layout_child\": { \"width\": \"fill\" } }] }\n",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -190,7 +219,7 @@
         },
         "node": {
           "additionalProperties": true,
-          "description": "Node JSON as in the file format, without `id` (IDs are assigned). A\nnested `children` array creates the whole subtree. Requires `kind`.",
+          "description": "Node JSON as in the file format, without `id` (IDs are assigned). A\nnested `children` array creates the whole subtree. Requires `kind`.\nThe tool description lists the props of each kind.",
           "type": "object"
         },
         "parent_id": {
@@ -217,7 +246,7 @@
       "destructiveHint": false,
       "readOnlyHint": false
     },
-    "description": "Change any props of one node with a partial file-format JSON patch.",
+    "description": "Change props of one node with a partial patch in the same JSON as create_node's `node` (see its description). `layout`, `style`, `layout_child` and `constraints` are merged, so { \"style\": { \"font_size\": 20 } } keeps the font family; every other prop is replaced whole.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -237,7 +266,7 @@
         },
         "patch": {
           "additionalProperties": true,
-          "description": "Any subset of the node's props in file-format JSON. Unknown keys and\nkeys that do not apply to the node's kind are errors; `null` clears an\noptional prop.",
+          "description": "Any subset of the node's props in file-format JSON (create_node's\ndescription lists them). Unknown keys and keys that do not apply to\nthe node's kind are errors; `null` clears an optional prop. `layout`,\n`style`, `layout_child` and `constraints` are merged into the node's\nown: give only the keys that change.",
           "type": "object"
         }
       },
@@ -255,7 +284,7 @@
       "destructiveHint": false,
       "readOnlyHint": false
     },
-    "description": "Patch several nodes in one undo step.",
+    "description": "Patch several nodes in one undo step. Each patch is as in update_node.",
     "inputSchema": {
       "$defs": {
         "NodeUpdate": {
@@ -927,9 +956,9 @@
   },
   {
     "annotations": {
-      "readOnlyHint": true
+      "readOnlyHint": false
     },
-    "description": "Export a node as HTML + CSS, Tailwind or React code. Returns the files (`path`, `language`, `content`; image files are base64 with `encoding: \"base64\"`). Nothing is written to disk.",
+    "description": "Export a node as HTML + CSS, Tailwind or React code. With `dir`, writes the files into that folder (index.html, styles.css, images) and returns their paths: use it to hand the user a page. Without `dir`, returns the files (`path`, `language`, `content`; image files are base64 with `encoding: \"base64\"`) and writes nothing.",
     "inputSchema": {
       "$defs": {
         "CodeFormatArg": {
@@ -1002,6 +1031,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "dir": {
+          "default": null,
+          "description": "Write the files into this folder (created if missing) and return\neach one's `path` and `bytes` instead of its content. Absolute, or\nrelative to the document's directory; inside the document's\ndirectory or `$HOME`, with no hidden folder below it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "format": {
           "$ref": "#/$defs/CodeFormatArg"
         },

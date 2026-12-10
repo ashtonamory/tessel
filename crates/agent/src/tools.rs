@@ -78,6 +78,15 @@ fn defs() -> Vec<ToolDef> {
             false,
             "Find nodes by name substring, kind, text content and/or ancestor.",
         ),
+        def::<GetLayoutArgs>(
+            "get_layout",
+            false,
+            "Check a layout without looking at it: the computed box of a node and its \
+             descendants (`x`, `y` in page coordinates, `width`, `height`, after \
+             auto-layout and text measuring), and `problems`: nodes that came out \
+             0 px wide or tall, or that stick out of their parent frame. Call it after \
+             edits when you cannot see screenshots.",
+        ),
         def::<EmptyArgs>(
             "get_selection",
             false,
@@ -92,19 +101,26 @@ fn defs() -> Vec<ToolDef> {
         def::<CreateNodeArgs>(
             "create_node",
             true,
-            "Create a node, or a whole subtree via nested `children`, in one undo step. \
-             Returns the root `id` and `ids`, mapping each created node's name path \
-             (\"Card/Title\") to its ID.",
+            concat!(
+                "Create a node, or a whole subtree via nested `children`, in one undo step. \
+                 Returns the root `id` and `ids`, mapping each created node's name path \
+                 (\"Card/Title\") to its ID.\n\n",
+                crate::prompt::node_json!()
+            ),
         ),
         def::<UpdateNodeArgs>(
             "update_node",
             true,
-            "Change any props of one node with a partial file-format JSON patch.",
+            "Change props of one node with a partial patch in the same JSON as \
+             create_node's `node` (see its description). `layout`, `style`, \
+             `layout_child` and `constraints` are merged, so \
+             { \"style\": { \"font_size\": 20 } } keeps the font family; every other \
+             prop is replaced whole.",
         ),
         def::<UpdateNodesArgs>(
             "update_nodes",
             true,
-            "Patch several nodes in one undo step.",
+            "Patch several nodes in one undo step. Each patch is as in update_node.",
         ),
         def::<DeleteNodesArgs>("delete_nodes", true, "Delete nodes and their subtrees."),
         def::<MoveNodeArgs>(
@@ -175,9 +191,11 @@ fn defs() -> Vec<ToolDef> {
         def::<ExportCodeArgs>(
             "export_code",
             false,
-            "Export a node as HTML + CSS, Tailwind or React code. Returns the files \
-             (`path`, `language`, `content`; image files are base64 with \
-             `encoding: \"base64\"`). Nothing is written to disk.",
+            "Export a node as HTML + CSS, Tailwind or React code. With `dir`, writes \
+             the files into that folder (index.html, styles.css, images) and returns \
+             their paths: use it to hand the user a page. Without `dir`, returns the \
+             files (`path`, `language`, `content`; image files are base64 with \
+             `encoding: \"base64\"`) and writes nothing.",
         ),
         def::<ExportFileArgs>(
             "export_file",
@@ -249,7 +267,7 @@ pub fn list_for(documents: bool) -> Vec<Tool> {
             } else {
                 ToolAnnotations::new().read_only(!matches!(
                     d.name,
-                    "export_file" | "new_document" | "import_image"
+                    "export_code" | "export_file" | "new_document" | "import_image"
                 ))
             };
             Tool::new(d.name, d.description, (d.schema)()).with_annotations(annotations)
@@ -312,6 +330,7 @@ pub async fn call<H: AppHandle>(
         "get_document" => parse(args).and_then(|a| cx.get_document(a)),
         "get_node" => parse(args).and_then(|a| cx.get_node(a)),
         "find_nodes" => parse(args).and_then(|a| cx.find_nodes(a)),
+        "get_layout" => parse(args).and_then(|a| cx.get_layout(a)),
         "get_selection" => parse::<EmptyArgs>(args).and_then(|_| cx.get_selection()),
         "get_tokens" => parse::<EmptyArgs>(args).map(|_| cx.get_tokens()),
         "create_node" => run!(create_node),
@@ -325,7 +344,7 @@ pub async fn call<H: AppHandle>(
         "apply_style" => run!(apply_style),
         "create_component" => run!(create_component),
         "create_instance" => run!(create_instance),
-        "export_code" => parse(args).and_then(|a| cx.export_code(a)),
+        "export_code" => run!(export_code),
         "set_selection" => run!(set_selection),
         "screenshot" => run!(screenshot),
         "export_file" => run!(export_file),
@@ -486,6 +505,23 @@ impl<H: AppHandle> Cx<'_, H> {
         ok(json!({ "results": results }))
     }
 
+    fn get_layout(&self, a: GetLayoutArgs) -> Result<ToolOutput, ToolError> {
+        let node = self.node(&a.id)?;
+        let geometry = &self.snap.geometry;
+        let mut problems = Vec::new();
+        layout_problems(node, None, geometry, &mut problems);
+        let more = problems.len().saturating_sub(MAX_PROBLEMS);
+        problems.truncate(MAX_PROBLEMS);
+        let mut out = Map::new();
+        out.insert("revision".into(), json!(self.snap.revision));
+        out.insert("layout".into(), layout_tree(node, geometry, a.depth));
+        out.insert("problems".into(), Value::Array(problems));
+        if more > 0 {
+            out.insert("more_problems".into(), json!(more));
+        }
+        ok(Value::Object(out))
+    }
+
     fn get_selection(&self) -> Result<ToolOutput, ToolError> {
         ok(selection_json(&self.snap))
     }
@@ -515,8 +551,9 @@ impl<H: AppHandle> Cx<'_, H> {
     }
 
     /// A `SetProps` for `id`, checked against the node so errors name it.
-    fn patch_command(&self, id: &str, patch: Map<String, Value>) -> Result<Command, ToolError> {
+    fn patch_command(&self, id: &str, mut patch: Map<String, Value>) -> Result<Command, ToolError> {
         let node = self.node(id)?;
+        crate::normalize::patch(&mut patch, node).map_err(|e| e.with_node(id))?;
         let patch = NodePatch::from_json(Value::Object(patch))
             .map_err(|e| ToolError::from(e).with_node(id))?;
         patch
@@ -702,7 +739,7 @@ impl<H: AppHandle> Cx<'_, H> {
         ok(json!({ "revision": tx.revision, "id": id }))
     }
 
-    fn export_code(&self, a: ExportCodeArgs) -> Result<ToolOutput, ToolError> {
+    async fn export_code(&self, a: ExportCodeArgs) -> Result<ToolOutput, ToolError> {
         use export::{CodeFormat, CodeOptions, FileContent, ImageMode, TailwindVersion, TokenMode};
         let node = self.doc().node_or_master(&node_id(&a.id));
         let node = node.ok_or_else(|| ToolError::not_found(&a.id))?;
@@ -738,6 +775,36 @@ impl<H: AppHandle> Cx<'_, H> {
         };
         let files = export::export_code(self.doc(), &self.snap.geometry, &node.id, format, &opts)
             .map_err(|e| ToolError::internal(e.to_string()))?;
+        if let Some(dir) = &a.dir {
+            let mut dir = PathBuf::from(dir);
+            if dir.is_relative() {
+                let Some(base) = self.snap.path.as_deref().and_then(|p| p.parent()) else {
+                    return Err(ToolError::invalid_args(
+                        "a relative dir needs a saved document; give an absolute path",
+                    ));
+                };
+                dir = base.join(dir);
+            }
+            let mut meta = Vec::new();
+            let mut out = Vec::new();
+            for f in files {
+                let bytes = match f.content {
+                    FileContent::Text(t) => t.into_bytes(),
+                    FileContent::Binary(b) => b,
+                };
+                meta.push((f.language, bytes.len()));
+                out.push((dir.join(&f.path), bytes));
+            }
+            let written = self.app.write_code_files(out).await?;
+            let files: Vec<Value> = written
+                .iter()
+                .zip(meta)
+                .map(|(path, (language, bytes))| {
+                    json!({ "path": path, "language": language, "bytes": bytes })
+                })
+                .collect();
+            return ok(json!({ "revision": self.snap.revision, "files": files }));
+        }
         let files: Vec<Value> = files
             .into_iter()
             .map(|f| match f.content {
@@ -1072,6 +1139,94 @@ pub fn document_json(
         "styles": styles,
         "components": components,
     }))
+}
+
+/// The most problems `get_layout` lists; the rest are counted.
+const MAX_PROBLEMS: usize = 40;
+
+/// `{ id, name, kind, x, y, width, height, children? }` with computed page
+/// boxes; children are listed for `depth` levels, then counted.
+fn layout_tree(node: &Node, geometry: &layout::Geometry, depth: u32) -> Value {
+    let mut m = Map::new();
+    m.insert("id".into(), json!(node.id));
+    m.insert("name".into(), json!(node.name));
+    m.insert("kind".into(), json!(node.kind.tag()));
+    if let Some(g) = geometry.get(&node.id) {
+        m.insert("x".into(), json!(round2(g.bounds.x0)));
+        m.insert("y".into(), json!(round2(g.bounds.y0)));
+        m.insert("width".into(), json!(round2(g.size.width)));
+        m.insert("height".into(), json!(round2(g.size.height)));
+    }
+    if let Some(children) = node.children() {
+        m.insert(
+            "children".into(),
+            children_value(children, depth, |c| layout_tree(c, geometry, depth - 1)),
+        );
+    }
+    Value::Object(m)
+}
+
+/// What a look at the canvas would show at once and a blind agent cannot
+/// see: visible nodes with no area, and nodes past their parent frame's
+/// edges (cut off there when the frame clips).
+fn layout_problems(
+    node: &Node,
+    parent: Option<&Node>,
+    geometry: &layout::Geometry,
+    out: &mut Vec<Value>,
+) {
+    if !node.visible {
+        return;
+    }
+    let Some(g) = geometry.get(&node.id) else {
+        return;
+    };
+    let mut report = |problem: String| {
+        out.push(json!({ "id": node.id, "name": node.name, "kind": node.kind.tag(), "problem": problem }));
+    };
+    let empty: Vec<&str> = [("wide", g.size.width), ("tall", g.size.height)]
+        .into_iter()
+        .filter(|(_, v)| *v < 0.5)
+        .map(|(axis, _)| axis)
+        .collect();
+    if !empty.is_empty() {
+        let why = match &node.kind {
+            NodeKind::Frame(f) if f.layout.is_some() => {
+                "; give it a width/height, or set its layout width/height to \"hug\", \
+                 or layout_child to \"fill\""
+            }
+            NodeKind::Text(t) if t.content.is_empty() => "; its content is empty",
+            _ => "; give it a width and height",
+        };
+        report(format!("is 0 px {}{why}", empty.join(" and ")));
+    } else if let Some((p, pg)) = parent.and_then(|p| Some((p, geometry.get(&p.id)?))) {
+        if let NodeKind::Frame(f) = &p.kind {
+            let (b, pb) = (g.bounds, pg.bounds);
+            let past: Vec<String> = [
+                ("left", pb.x0 - b.x0),
+                ("top", pb.y0 - b.y0),
+                ("right", b.x1 - pb.x1),
+                ("bottom", b.y1 - pb.y1),
+            ]
+            .into_iter()
+            .filter(|(_, by)| *by > 0.5)
+            .map(|(edge, by)| format!("{} px past the {edge}", round2(by)))
+            .collect();
+            if !past.is_empty() {
+                let clipped = if f.clip { " and is cut off there" } else { "" };
+                report(format!(
+                    "sticks out of its parent \"{}\" ({}){clipped}",
+                    p.name,
+                    past.join(", ")
+                ));
+            }
+        }
+    }
+    if let Some(children) = node.children() {
+        for c in children {
+            layout_problems(c, Some(node), geometry, out);
+        }
+    }
 }
 
 fn check_scale(scale: f32) -> Result<(), ToolError> {

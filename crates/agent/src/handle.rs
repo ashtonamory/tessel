@@ -126,6 +126,21 @@ pub trait AppHandle: Send + Sync + 'static {
         req: ExportRequest,
     ) -> impl Future<Output = Result<u64, ToolError>> + Send;
 
+    /// Write the files of a code export (`export_code` with `dir`). Each
+    /// path is absolute. The default allows the document's folder and
+    /// `$HOME` ([`check_write_path`]); headless mode keeps to its workspace.
+    /// Returns the paths written.
+    fn write_code_files(
+        &self,
+        files: Vec<(PathBuf, Vec<u8>)>,
+    ) -> impl Future<Output = Result<Vec<PathBuf>, ToolError>> + Send {
+        async move {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let roots = export_roots(self.snapshot().path.as_deref(), home.as_deref());
+            write_checked(files, &roots)
+        }
+    }
+
     /// Show `target`'s top-level frame (default: the one holding the
     /// selection, else the current page's first) in the preview (§13.2) and
     /// return the preview's URL. The app also opens a browser window.
@@ -246,43 +261,61 @@ impl ExportFormat {
 /// Check that `export_file` may write `format` to `path`, and return the
 /// path to write: absolute, with its existing ancestors resolved (§6.3).
 /// The agent checks this before asking the app, and the app checks again
-/// right before writing. The rules:
-///
-/// - the extension matches the format (`.png` or `.svg`, any case);
-/// - the file is inside the document's directory or `home`, after resolving
-///   `..` and symlinks in the ancestors that exist; a `..` in the part that
-///   does not exist yet is refused;
-/// - no folder or file below that root starts with `.`, so hidden folders
-///   and dotfiles are out of reach;
-/// - the file itself is never a symlink, and an existing file is only
-///   replaced if it is a regular file (its extension already matches).
+/// right before writing. The rules: the extension matches the format
+/// (`.png` or `.svg`, any case), and those of [`check_write_path`] for the
+/// document's directory and `home`.
 pub fn check_export_path(
     path: &Path,
     format: ExportFormat,
     doc_path: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<PathBuf, ToolError> {
+    let ext = format.extension();
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    {
+        return Err(ToolError::invalid_args(format!(
+            "{}: a {} export must be written to a .{ext} file",
+            path.display(),
+            ext.to_uppercase()
+        )));
+    }
+    check_write_path(path, &export_roots(doc_path, home))
+}
+
+/// The folders an agent's exports may be written under: the document's and
+/// the user's home.
+pub fn export_roots(doc_path: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    doc_path
+        .and_then(Path::parent)
+        .into_iter()
+        .chain(home)
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// Check that an export may write the file `path`, and return the path to
+/// write: absolute, with its existing ancestors resolved. The rules:
+///
+/// - the file is inside one of `roots`, after resolving
+///   `..` and symlinks in the ancestors that exist; a `..` in the part that
+///   does not exist yet is refused;
+/// - no folder or file below that root starts with `.`, so hidden folders
+///   and dotfiles are out of reach;
+/// - the file itself is never a symlink, and an existing file is only
+///   replaced if it is a regular file.
+pub fn check_write_path(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, ToolError> {
     let shown = path.display();
     if !path.is_absolute() {
         return Err(ToolError::invalid_args(format!(
             "{shown} is not an absolute path"
         )));
     }
-    let ext = format.extension();
-    let name = match path.file_name() {
-        Some(n)
-            if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case(ext)) =>
-        {
-            n
-        }
-        _ => {
-            return Err(ToolError::invalid_args(format!(
-                "{shown}: a {} export must be written to a .{ext} file",
-                ext.to_uppercase()
-            )))
-        }
+    let Some(name) = path.file_name() else {
+        return Err(ToolError::invalid_args(format!(
+            "{shown} is not a file path"
+        )));
     };
     // The parent only: the file itself must not be followed if it is a
     // symlink.
@@ -292,10 +325,8 @@ pub fn check_export_path(
         )));
     };
     let resolved = parent.join(name);
-    let roots: Vec<PathBuf> = doc_path
-        .and_then(Path::parent)
-        .into_iter()
-        .chain(home)
+    let roots: Vec<PathBuf> = roots
+        .iter()
         .filter_map(|root| root.canonicalize().ok())
         .filter(|root| resolved.starts_with(root))
         .collect();
@@ -316,7 +347,7 @@ pub fn check_export_path(
     }
     match std::fs::symlink_metadata(&resolved) {
         Ok(m) if m.file_type().is_symlink() => Err(ToolError::invalid_args(format!(
-            "{shown} is a symlink; export_file does not follow or replace symlinks"
+            "{shown} is a symlink; exports do not follow or replace symlinks"
         ))),
         Ok(m) if !m.is_file() => Err(ToolError::invalid_args(format!(
             "{shown} exists and is not a regular file"
@@ -325,6 +356,23 @@ pub fn check_export_path(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(resolved),
         Err(e) => Err(ToolError::invalid_args(format!("{shown}: {e}"))),
     }
+}
+
+/// Check every file against `roots` ([`check_write_path`]), then write them
+/// all: nothing is written if one is refused.
+pub fn write_checked(
+    files: Vec<(PathBuf, Vec<u8>)>,
+    roots: &[PathBuf],
+) -> Result<Vec<PathBuf>, ToolError> {
+    let checked = files
+        .into_iter()
+        .map(|(path, bytes)| Ok((check_write_path(&path, roots)?, bytes)))
+        .collect::<Result<Vec<_>, ToolError>>()?;
+    for (path, bytes) in &checked {
+        write_export_file(path, bytes)
+            .map_err(|e| ToolError::internal(format!("{}: {e}", path.display())))?;
+    }
+    Ok(checked.into_iter().map(|(path, _)| path).collect())
 }
 
 /// Write an export to `path`, a path [`check_export_path`] returned: missing

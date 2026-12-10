@@ -92,6 +92,17 @@ pub struct EmptyArgs {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct GetLayoutArgs {
+    /// A node, usually the frame you edited.
+    pub id: Id,
+    /// Levels of children whose boxes are listed; deeper levels are counted.
+    /// `problems` always covers the whole subtree.
+    #[serde(default = "two")]
+    pub depth: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateNodeArgs {
     /// A node ID (a frame or group) or a page ID.
     pub parent_id: Id,
@@ -100,6 +111,7 @@ pub struct CreateNodeArgs {
     pub index: Option<usize>,
     /// Node JSON as in the file format, without `id` (IDs are assigned). A
     /// nested `children` array creates the whole subtree. Requires `kind`.
+    /// The tool description lists the props of each kind.
     pub node: JsonObject,
     /// Select the new node.
     #[serde(default)]
@@ -114,9 +126,11 @@ pub struct CreateNodeArgs {
 #[serde(deny_unknown_fields)]
 pub struct UpdateNodeArgs {
     pub id: Id,
-    /// Any subset of the node's props in file-format JSON. Unknown keys and
-    /// keys that do not apply to the node's kind are errors; `null` clears an
-    /// optional prop.
+    /// Any subset of the node's props in file-format JSON (create_node's
+    /// description lists them). Unknown keys and keys that do not apply to
+    /// the node's kind are errors; `null` clears an optional prop. `layout`,
+    /// `style`, `layout_child` and `constraints` are merged into the node's
+    /// own: give only the keys that change.
     pub patch: JsonObject,
     /// Fail with `stale_revision` unless the document is at this revision
     /// (from an earlier result or `get_document`).
@@ -423,12 +437,21 @@ pub struct ExportCodeOptions {
 pub struct ExportCodeArgs {
     pub id: Id,
     pub format: CodeFormatArg,
+    /// Write the files into this folder (created if missing) and return
+    /// each one's `path` and `bytes` instead of its content. Absolute, or
+    /// relative to the document's directory; inside the document's
+    /// directory or `$HOME`, with no hidden folder below it.
+    #[serde(default)]
+    pub dir: Option<String>,
     #[serde(default)]
     pub options: ExportCodeOptions,
 }
 
 fn one() -> u32 {
     1
+}
+fn two() -> u32 {
+    2
 }
 fn one_f() -> f32 {
     1.0

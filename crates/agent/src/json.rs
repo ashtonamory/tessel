@@ -99,15 +99,34 @@ pub struct Built {
 
 /// Turn a `NodeSpec` (node JSON without `id`, possibly with nested
 /// `children`) into a node with fresh IDs.
-pub fn build_node(spec: Map<String, Value>) -> Result<Built, ToolError> {
+pub fn build_node(mut spec: Map<String, Value>) -> Result<Built, ToolError> {
+    crate::normalize::spec(&mut spec)?;
     let mut ids = BTreeMap::new();
     let root = path_label(&spec);
     let mut spec = Value::Object(spec);
     assign_ids(&mut spec, &root, &mut ids, "node")?;
     let node: Node = serde_json::from_value(spec.clone())
-        .map_err(|e| ToolError::invalid_args(format!("node: {e}")))?;
+        .map_err(|e| ToolError::invalid_args(name_the_node(&e.to_string(), &ids)))?;
     check_keys(&spec, &node, "node")?;
     Ok(Built { node, ids })
+}
+
+/// A parse error names the node by the ID it was just given ("node n_…:",
+/// once per level), which the agent has never seen. Say its name path.
+fn name_the_node(message: &str, ids: &BTreeMap<String, NodeId>) -> String {
+    let mut rest = message;
+    let mut path = None;
+    while let Some((id, after)) = rest.strip_prefix("node ").and_then(|r| r.split_once(": ")) {
+        let Some((p, _)) = ids.iter().find(|(_, v)| v.as_str() == id) else {
+            break;
+        };
+        path = Some(p);
+        rest = after;
+    }
+    match path {
+        Some(p) => format!("node \"{p}\": {rest}"),
+        None => format!("node: {rest}"),
+    }
 }
 
 /// The file format keeps unknown keys, so a spec with a misspelt or misplaced
@@ -228,6 +247,15 @@ mod key_tests {
             { "kind": "text", "colour": "#fff" }
         ]}));
         assert!(nested.err().unwrap().to_json().contains("node.children[1]"));
+
+        let shape = build(json!({ "kind": "frame", "name": "Card", "children": [
+            { "kind": "text", "name": "Title", "sizing": "tall" }
+        ]}));
+        let shape = shape.err().unwrap().message;
+        assert!(
+            shape.starts_with("node \"Card/Title\": unknown variant `tall`"),
+            "{shape}"
+        );
 
         let ok = build(
             json!({ "kind": "frame", "name": "Card", "fills": [], "children": [

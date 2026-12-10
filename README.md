@@ -26,7 +26,7 @@ Crates:
 - `crates/export`: PNG (offscreen on the app's GPU device) and SVG export, code
   export (HTML + CSS, Tailwind v3/v4, React TSX) and token export (CSS
   variables, Tailwind theme).
-- `crates/agent`: the MCP server (22 tools, the `design_conventions` prompt,
+- `crates/agent`: the MCP server (23 tools, the `design_conventions` prompt,
   selection and document resources) on `rmcp` 3.5.1.
 - `crates/app`: the `tessel` binary (eframe/egui), which hosts the
   MCP server, and its `tessel mcp` stdio bridge.
@@ -212,7 +212,7 @@ and Pi. It listens only on a unix socket, `$XDG_RUNTIME_DIR/tessel/<pid>.sock`
 (mode 0600 in a 0700 directory, so only you can connect), and
 `current.sock` beside it points at the window you focused last. Agents
 reach it through `tessel mcp`, a stdio bridge. Register it once with your
-agent, start a new session, and the 20 Tessel tools are there.
+agent, start a new session, and the 23 Tessel tools are there.
 
 ### Claude Code
 
@@ -262,7 +262,7 @@ pi mcp add tessel -- tessel mcp
 
 This writes `~/.pi/agent/mcp.json` (`-l` writes the project's `.pi/mcp.json`
 instead). Check it with `pi mcp list`, which should show `tessel: connected,
-22 tools`.
+23 tools`.
 
 ### Options
 
@@ -275,9 +275,10 @@ agent is told the app is not running (`not_running`) until you start it; the
 bridge then connects on the next call. `tessel mcp --help` lists the
 options.
 
-The agent has 22 tools (`crates/agent`):
+The agent has 23 tools (`crates/agent`):
 
-- read: `get_document`, `get_node`, `find_nodes`, `get_selection`, `get_tokens`
+- read: `get_document`, `get_node`, `find_nodes`, `get_layout`, `get_selection`,
+  `get_tokens`
 - edit: `create_node`, `update_node`, `update_nodes`, `delete_nodes`,
   `move_node`, `duplicate_node`, `set_tokens`, `upsert_style`, `apply_style`
 - components: `create_component`, `create_instance`
@@ -290,6 +291,24 @@ The agent has 22 tools (`crates/agent`):
   or your home folder with no hidden folder or file (name starting with `.`)
   below it, and is never written through a symlink; an existing file is only
   replaced if it is a regular file)
+
+`create_node`'s description lists the props of every node kind, so an agent
+whose client loads no MCP prompts (Pi) still has them. Edits accept the
+shorthand agents reach for where its meaning is certain: `"#rrggbb"` for a
+solid paint, `color` in a text `style`, a CSS-style numeric `line_height`, one
+number for `padding`. A new auto-layout frame given no size hugs its content,
+and new text given a `width` wraps at it. `update_node` merges `layout`,
+`style`, `layout_child` and `constraints` into the node's own, so a patch
+gives only the keys that change. A wrong key or shape is refused with the
+right one in the message.
+
+`export_code` with `dir` writes the page's files into a folder (under the same
+rules as `export_file`) and returns their paths, so a slow model does not have
+to type a whole page back out to save it.
+
+`get_layout` is the check for a model that cannot see images: every box under
+a node as numbers, and a list of what came out 0 px wide or tall or sticks out
+of its parent frame.
 
 Each tool call is one undo step, so one Ctrl+Z undoes a whole agent call. It is
 labelled "Agent: …" and shows in the Activity panel tagged with the agent's
