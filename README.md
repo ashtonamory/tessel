@@ -257,12 +257,57 @@ Check it with `/mcp` in a session.
 ### Pi
 
 ```sh
-pi mcp add tessel -- tessel mcp
+pi mcp add tessel -- tessel mcp --launch
 ```
 
 This writes `~/.pi/agent/mcp.json` (`-l` writes the project's `.pi/mcp.json`
 instead). Check it with `pi mcp list`, which should show `tessel: connected,
 23 tools`.
+
+Pi's default exposure is `codemode`: the model reaches Tessel's tools only by
+writing a script that looks them up and calls them. Large hosted models
+handle that; small local models (Ollama, llama.cpp) mostly don't. For them,
+declare the core read and edit tools directly and leave the rest to
+`tool_search`, by editing the entry in `mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "tessel": {
+      "command": "tessel",
+      "args": ["mcp", "--launch"],
+      "description": "Edits the design document open in the Tessel app.",
+      "exposure": "deferred",
+      "toolExposure": {
+        "get_selection": "direct",
+        "get_document": "direct",
+        "get_node": "direct",
+        "find_nodes": "direct",
+        "get_layout": "direct",
+        "get_tokens": "direct",
+        "create_node": "direct",
+        "update_node": "direct",
+        "update_nodes": "direct",
+        "delete_nodes": "direct"
+      }
+    }
+  }
+}
+```
+
+Those ten tools cost about 2,700 tokens per request; all 23 cost about
+6,300. `pi mcp list` marks each tool's exposure. Two more things matter with
+local models:
+
+- Pi does not load MCP prompts, so the model never sees
+  `design_conventions`. `create_node` lists the props of every node kind
+  itself, but the working conventions (read before writing, one section per
+  `create_node`, tokens over literals) are only in the prompt. Copy its text
+  from `crates/agent/src/prompt.rs` into a Pi skill
+  (`~/.pi/agent/skills/tessel-design/SKILL.md`) to give the model them.
+- `screenshot` and `preview_screenshot` return images. A text-only model
+  cannot see them, so tell it to check its edits with `get_node` instead, or
+  use a model with image input.
 
 ### Options
 
